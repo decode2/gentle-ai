@@ -615,6 +615,10 @@ def continue_to_plan(tui):
     return screen
 
 
+def shell_prompt_ready(screen):
+    return '›   type, or / for commands' in screen
+
+
 def run_plan(ctx, tui, *, busy_update=False):
     if busy_update:
         target = ctx.home / TARGET_REL
@@ -645,8 +649,7 @@ def run_plan(ctx, tui, *, busy_update=False):
         # The fresh supervisor holds a shared lock on the published tree,
         # not the retired one. Also require interactive input in the same pane.
         import fcntl
-        screen = tui.wait(lambda s: 'Could not reopen' in s or 'ctrl+' in s.lower() or '/login' in s.lower()
-                          or 'shift+' in s.lower(), 120, 'interactive Shell')
+        screen = tui.wait(lambda s: 'Could not reopen' in s or shell_prompt_ready(s), 120, 'interactive Shell')
         if 'Could not reopen' in screen:
             raise Fail('installer could not reopen the updated Shell')
         fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
@@ -658,7 +661,7 @@ def run_plan(ctx, tui, *, busy_update=False):
             raise Fail('no active session on the published installation')
         finally:
             os.close(fd)
-        tui.send('/exit', 'Enter')
+        tui.send('C-d')
         ctx.log('reopened the published installation in the same terminal; requested normal exit')
     else:
         tui.send('Enter')

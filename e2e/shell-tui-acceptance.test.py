@@ -114,6 +114,15 @@ class ScreenParsing(unittest.TestCase):
         self.assertEqual(acc.new_rows(MANAGE, after), ['experience write refused'])
         self.assertEqual(acc.new_rows(MANAGE, MANAGE), [])
 
+    def test_reopened_shell_waits_for_empty_editor(self):
+        warning = 'Warning: No models available. Use /login to log into a provider via OAuth or API key.'
+        self.assertFalse(acc.shell_prompt_ready(warning))
+        prompt = '''
+─ ✿ waiting for input ───
+›   type, or / for commands
+'''
+        self.assertTrue(acc.shell_prompt_ready(warning + prompt))
+
     def test_backup_path(self):
         self.assertEqual(acc.backup_path('Installation uninstalled.\nBackup: /h/.local/share/gentle-shell/install.removed-20261024T1Z\n'),
                          '/h/.local/share/gentle-shell/install.removed-20261024T1Z')
