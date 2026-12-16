@@ -136,6 +136,9 @@ func userUnixChannelOverlay(ctx context.Context, req UserInstallRequest) (result
 	if err := userUnixOverlayVerify(ctx, root, manifest); err != nil {
 		return UserInstallResult{}, true, fmt.Errorf("Unix channel overlay refused: installed tree verification failed: %w", err)
 	}
+	if err := userCheckShellProcesses(root); err != nil {
+		return UserInstallResult{}, true, err
+	}
 	rollback := &userUnixOverlayRollback{}
 	rebound := manifest
 	committed := false

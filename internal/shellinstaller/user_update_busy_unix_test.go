@@ -108,6 +108,61 @@ func TestUnixUpdateBusyProcesses(t *testing.T) {
 	}
 }
 
+func TestUnixUpdateBusyLockRecheck(t *testing.T) {
+	root := userUnixTempRoot(t)
+	t.Run("launching", func(t *testing.T) {
+		unixBusyLock(t, root, unix.LOCK_SH)
+		if active, err := UserUpdatePreflight(root); !active || err == nil {
+			t.Fatalf("session lock ignored: active=%v err=%v", active, err)
+		}
+	})
+	if active, err := UserUpdatePreflight(root); active || err != nil {
+		t.Fatalf("released launch: active=%v err=%v", active, err)
+	}
+}
+
+func TestUnixUpdateBusyLateSession(t *testing.T) {
+	for _, action := range []string{"replace", "overlay"} {
+		t.Run(action, func(t *testing.T) {
+			root := filepath.Join(userUnixTempRoot(t), "shell")
+			writeInstallFixture(t, root, userManifest{})
+			t.Setenv("GENTLE_AI_RECONFIGURE_TARGET", root)
+			if active, err := UserUpdatePreflight(root); active || err != nil {
+				t.Fatalf("initial check: active=%v err=%v", active, err)
+			}
+			unixBusyLock(t, root, unix.LOCK_EX)
+			// The older supervisor does not participate in session locks.
+			unixBusyProcess(t, filepath.Join(root, "supervisor"))
+			before, err := userTreeStamp(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if action == "replace" {
+				var backup string
+				var replaced bool
+				backup, replaced, err = userBeginShellReplacement(root)
+				if backup != "" || replaced {
+					t.Errorf("retired active installation: %q", backup)
+				}
+			} else {
+				var verifies, snapshots int
+				var actions []string
+				userUnixOverlaySeams(t, nil, &verifies, &actions, &snapshots)
+				_, _, err = userUnixChannelOverlay(context.Background(), userUnixOverlayRequest(root, "main-preview"))
+				if verifies != 1 || snapshots != 0 || len(actions) != 0 {
+					t.Errorf("verifies=%d snapshots=%d actions=%v", verifies, snapshots, actions)
+				}
+			}
+			if err == nil || !strings.Contains(err.Error(), "exit Gentle Shell") {
+				t.Errorf("late session not refused: %v", err)
+			}
+			if after, err := userTreeStamp(root); err != nil || before != after {
+				t.Fatalf("active installation changed: %v", err)
+			}
+		})
+	}
+}
+
 func TestUnixUpdateBusyWorker(t *testing.T) {
 	// Match the Linux supervisor: every thread must inherit NoNewPrivs
 	// before the Go runtime starts, including the /proc/self/status leader.
