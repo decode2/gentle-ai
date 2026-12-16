@@ -619,6 +619,24 @@ def shell_prompt_ready(screen):
     return '›   type, or / for commands' in screen
 
 
+def wait_for_shell_prompt(tui):
+    cancelled = False
+
+    def ready(screen):
+        nonlocal cancelled
+        if 'Could not reopen' in screen:
+            raise Fail('installer could not reopen the updated Shell')
+        if ('escape/ctrl+c cancel' in screen and
+                any(row.strip() == "Silence Pi's builtin codemode warning?" for row in screen.splitlines())):
+            if not cancelled:
+                tui.send('Escape')
+                cancelled = True
+            return False
+        return shell_prompt_ready(screen)
+
+    tui.wait(ready, 120, 'interactive Shell')
+
+
 def run_plan(ctx, tui, *, busy_update=False):
     if busy_update:
         target = ctx.home / TARGET_REL
@@ -649,9 +667,7 @@ def run_plan(ctx, tui, *, busy_update=False):
         # The fresh supervisor holds a shared lock on the published tree,
         # not the retired one. Also require interactive input in the same pane.
         import fcntl
-        screen = tui.wait(lambda s: 'Could not reopen' in s or shell_prompt_ready(s), 120, 'interactive Shell')
-        if 'Could not reopen' in screen:
-            raise Fail('installer could not reopen the updated Shell')
+        wait_for_shell_prompt(tui)
         fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
