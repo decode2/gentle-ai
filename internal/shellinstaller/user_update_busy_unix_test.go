@@ -163,6 +163,65 @@ func TestUnixUpdateBusyLateSession(t *testing.T) {
 	}
 }
 
+func TestUnixUpdateBusyDuringOverlayAcquire(t *testing.T) {
+	t.Setenv("TMPDIR", userUnixTempRoot(t))
+	root, _ := userUnixOverlayFixture(t)
+	t.Setenv("GENTLE_AI_RECONFIGURE_TARGET", root)
+	unixBusyLock(t, root, unix.LOCK_EX)
+	artifact := userUnixOverlayMainArtifact(t, strings.Repeat("a", 40))
+	var verifies, snapshots int
+	verify, download := userUnixOverlayVerify, userUnixOverlayDownload
+	t.Cleanup(func() { userUnixOverlayVerify, userUnixOverlayDownload = verify, download })
+	userUnixOverlayVerify = func(context.Context, string, userManifest) error {
+		verifies++
+		return nil
+	}
+	var before string
+	userUnixOverlayDownload = func(context.Context) (userSnapshotArtifact, []byte, error) {
+		snapshots++
+		unixBusyProcess(t, filepath.Join(root, "supervisor"))
+		var err error
+		before, err = userTreeStamp(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return artifact, nil, nil
+	}
+	_, _, err := userUnixChannelOverlay(context.Background(), userUnixOverlayRequest(root, "main-preview"))
+	if err == nil || !strings.Contains(err.Error(), "exit Gentle Shell") || verifies != 1 || snapshots != 1 {
+		t.Errorf("session during acquisition: verifies=%d snapshots=%d err=%v", verifies, snapshots, err)
+	}
+	if after, err := userTreeStamp(root); err != nil || before != after {
+		t.Fatalf("active installation changed: %v", err)
+	}
+}
+
+func TestUnixUpdateBusyBeforeActivation(t *testing.T) {
+	t.Setenv("TMPDIR", userUnixTempRoot(t))
+	root, _ := userUnixOverlayFixture(t)
+	t.Setenv("GENTLE_AI_RECONFIGURE_TARGET", root)
+	artifact := userUnixOverlayMainArtifact(t, strings.Repeat("a", 40))
+	var verifies, snapshots int
+	var actions []string
+	userUnixOverlaySeams(t, &artifact, &verifies, &actions, &snapshots)
+	userUnixOverlayCompose = func(context.Context, string, userManifest, userSnapshotArtifact) error {
+		unixBusyProcess(t, filepath.Join(root, "supervisor"))
+		return nil
+	}
+	_, _, err := userUnixChannelOverlay(context.Background(), userUnixOverlayRequest(root, "main-preview"))
+	if err == nil || !strings.Contains(err.Error(), "exit Gentle Shell") || verifies != 1 || snapshots != 1 {
+		t.Fatalf("activation: verifies=%d snapshots=%d err=%v", verifies, snapshots, err)
+	}
+	if got := userUnixOverlayPackages(t, root); len(got) != 1 || got[0] != filepath.Join(root, "prefix/lib/node_modules/gentle-pi") {
+		t.Fatalf("changed active SDK: %v", got)
+	}
+	for _, name := range userUnixOverlayMainPaths {
+		if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatalf("staged path not rolled back: %s: %v", name, err)
+		}
+	}
+}
+
 func TestUnixUpdateBusyWorker(t *testing.T) {
 	// Match the Linux supervisor: every thread must inherit NoNewPrivs
 	// before the Go runtime starts, including the /proc/self/status leader.
